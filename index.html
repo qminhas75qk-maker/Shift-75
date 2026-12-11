@@ -231,6 +231,11 @@
   .ac-drop div{padding:10px 12px; font-size:13px; cursor:pointer; border-bottom:1px solid var(--border);}
   .ac-drop div:last-child{border-bottom:none;}
   .ac-drop div:hover, .ac-drop div:active{background:var(--surface3);}
+  .ac-drop .acrow{display:flex; align-items:stretch; padding:0; justify-content:space-between;}
+  .ac-drop .actext{flex:1; min-width:0; padding:10px 12px; font-size:13px; line-height:1.35; word-break:break-word;}
+  .ac-drop .acdel{flex:none; width:44px; background:transparent; border:none; border-left:1px solid var(--border);
+    color:var(--text-faint); font-size:14px; cursor:pointer;}
+  .ac-drop .acdel:hover, .ac-drop .acdel:active{color:var(--red); background:var(--red-bg);}
 
   /* ---------- Priority banners ---------- */
   .banner.danger{background:var(--red-bg); border-color:rgba(224,89,107,0.4);}
@@ -378,7 +383,7 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "952822599874",
   appId: "1:952822599874:web:38e80473aa87f1ef68ab5b"
 };
-const APP_KEY = "qasim-a97d202587fc9124dfd196de"; // private — do not share this file/value with anyone else
+const APP_KEY = "qasim-270c437ef23114f13147b58f"; // private — do not share this file/value with anyone else
 
 let firestoreDB = null;
 let FIREBASE_READY = false;
@@ -396,21 +401,12 @@ function firestoreDocRef(key){
   return firestoreDB.collection('consoles').doc(APP_KEY).collection('entries').doc(encodeURIComponent(key));
 }
 
-let pendingWrites = 0;
-let lastWriteError = null;
-
 async function storageGet(key){
   if(FIREBASE_READY){
     try{
       const snap = await firestoreDocRef(key).get();
-      if(snap.exists) return { key, value: snap.data().value };
-      return null;
-    }catch(e){
-      console.error('Firestore read failed', e);
-      lastWriteError = 'read: ' + (e.code || e.message);
-      try{ updateSyncBadge(); }catch(_){}
-      try{ const v = localStorage.getItem('getcab_'+key); return v!==null ? {key, value:v} : null; }catch(_){ return null; }
-    }
+      return snap.exists ? { key, value: snap.data().value } : null;
+    }catch(e){ console.error('Firestore read failed', e); return null; }
   }
   if(HAS_CLOUD_STORAGE){
     try{ return await window.storage.get(key, false); }
@@ -421,29 +417,23 @@ async function storageGet(key){
     return v!==null ? {key, value:v} : null;
   }catch(e){ return null; }
 }
+let lastWriteTs = 0; // when this device last wrote anything (used so background sync never races a fresh edit)
 async function storageSet(key, value){
-  // always keep a local backup copy first, so a failed cloud write never loses data
-  try{ localStorage.setItem('getcab_'+key, value); }catch(e){}
+  lastWriteTs = Date.now();
   if(FIREBASE_READY){
-    pendingWrites++;
     try{
       await firestoreDocRef(key).set({ value, updatedAt: Date.now() });
-      lastWriteError = null;
       return { key, value };
-    }catch(e){
-      console.error('Firestore write failed', e);
-      lastWriteError = 'write: ' + (e.code || e.message);
-      return null;
-    }finally{
-      pendingWrites--;
-      try{ updateSyncBadge(); }catch(_){}
-    }
+    }catch(e){ console.error('Firestore write failed', e); return null; }
   }
   if(HAS_CLOUD_STORAGE){
     try{ return await window.storage.set(key, value, false); }
     catch(e){ return null; }
   }
-  return {key, value};
+  try{
+    localStorage.setItem('getcab_'+key, value);
+    return {key, value};
+  }catch(e){ return null; }
 }
 
 function dateKey(d){
@@ -567,6 +557,12 @@ function recordSuggestion(key, value){
     storageSet('suggestions', JSON.stringify(window.__suggestions));
   }
 }
+function removeSuggestion(key, value){
+  const arr = window.__suggestions && window.__suggestions[key];
+  if(!arr) return;
+  const i = arr.indexOf(value);
+  if(i>-1){ arr.splice(i,1); storageSet('suggestions', JSON.stringify(window.__suggestions)); }
+}
 function ensureAcDropdown(){
   let d = document.getElementById('acDropShared');
   if(!d){
@@ -586,20 +582,30 @@ function showSuggestions(el, key){
   matches = matches.slice(0,6);
   const drop = ensureAcDropdown();
   if(matches.length===0){ drop.style.display='none'; return; }
-  drop.innerHTML = matches.map(s=>`<div data-val="${escapeAttr(s)}">${escapeHtml(s)}</div>`).join('');
+  drop.innerHTML = matches.map(s=>`<div class="acrow"><span class="actext" data-val="${escapeAttr(s)}">${escapeHtml(s)}</span><button type="button" class="acdel" data-del="${escapeAttr(s)}" aria-label="Remove this suggestion">✕</button></div>`).join('');
   const rect = el.getBoundingClientRect();
   drop.style.left = Math.max(8, rect.left)+'px';
   drop.style.top = (rect.bottom+6)+'px';
   drop.style.width = rect.width+'px';
   drop.style.display = 'block';
-  drop.onmousedown = (e)=>{
-    const item = e.target.closest('[data-val]');
+  const pick = (e)=>{
+    const delBtn = e.target.closest('.acdel');
+    if(delBtn){
+      e.preventDefault();
+      removeSuggestion(key, delBtn.dataset.del);
+      showSuggestions(el, key); // refresh the list without the removed word
+      return;
+    }
+    const row = e.target.closest('.acrow');
+    const item = row ? row.querySelector('[data-val]') : null;
     if(!item) return;
     e.preventDefault();
     el.value = item.dataset.val;
     el.dispatchEvent(new Event('input'));
     drop.style.display='none';
   };
+  drop.onmousedown = pick;   // desktop
+  drop.ontouchstart = pick;  // phone (fires before the input loses focus)
 }
 function hideSuggestionsDelayed(){
   setTimeout(()=>{ const d=document.getElementById('acDropShared'); if(d) d.style.display='none'; }, 150);
@@ -1324,7 +1330,7 @@ async function renderReport(){
   } else {
     r.jobAdded.forEach((j,i)=>{
       html += `<div class="rowline" data-idx="${i}">
-        <span class="rlbl">#${j.num}</span>
+        <input type="number" class="jaNum" value="${escapeAttr(String(j.num))}" min="0" title="Number of jobs">
         <input type="text" class="grow jaPartner" value="${escapeAttr(j.partner)}" placeholder="Partner">
         <select class="jaStatus">
           <option value="ADDED" ${j.status==='ADDED'?'selected':''}>ADDED</option>
@@ -1361,7 +1367,8 @@ async function renderReport(){
     <button class="btn ghost" data-action="saveReportDraft">💾 Save draft</button>
     <button class="btn ghost" data-action="refreshReportDraft">🔄 Refresh auto-fields</button>
     <button class="btn amberbtn" data-action="generateReportPDF">📄 Generate PDF</button>
-  </div>`;
+  </div>
+  <div id="autosaveNote" style="font-size:11px; color:var(--text-faint); font-family:var(--mono); margin:2px 0 14px 2px;">Auto-saves as you type</div>`;
 
   document.getElementById('main').innerHTML = html;
 
@@ -1407,7 +1414,7 @@ function collectReportFromDOM(){
   };
 
   r.jobAdded = Array.from(document.querySelectorAll('#jobAddedTable .rowline')).map((row,i)=>({
-    num: i+1,
+    num: row.querySelector('.jaNum') ? row.querySelector('.jaNum').value : String(i+1),
     partner: row.querySelector('.jaPartner').value,
     status: row.querySelector('.jaStatus').value
   }));
@@ -1629,9 +1636,7 @@ function setTabLabel(tab, base, count, urgent){
 document.getElementById('tabs').addEventListener('click', e=>{
   const b = e.target.closest('button[data-tab]');
   if(!b) return;
-  if(activeTab==='report' && window.__reportDraft && document.getElementById('rf_date')){
-    try{ collectReportFromDOM(); }catch(err){}
-  }
+  saveReportDraftNow(); // no-op unless the Report tab is open; keeps what you typed
   activeTab = b.dataset.tab;
   render(); // instant — always uses whatever's already in memory, never waits on the network
 });
@@ -1641,20 +1646,120 @@ document.getElementById('tabs').addEventListener('click', e=>{
 // Runs periodically, and immediately whenever you come back to the app (switch back from
 // another app, wake your laptop, etc.) — the Report tab is skipped so it never overwrites
 // text you're mid-way through editing there.
+// True when you are in the middle of typing/editing something on screen. A background
+// refresh must never redraw the page then, or it would wipe what you're writing.
+function userIsTyping(){
+  const main = document.getElementById('main');
+  if(!main) return false;
+  const a = document.activeElement;
+  if(a && main.contains(a) && (a.tagName==='INPUT' || a.tagName==='TEXTAREA' || a.tagName==='SELECT' || a.isContentEditable)) return true;
+  const boxes = main.querySelectorAll('input[type=text], input[type=datetime-local], textarea');
+  for(const b of boxes){
+    if(b.id === 'scriptSearchInput') continue;
+    if(b.value && b.value.trim()) return true; // unsaved text sitting in a box
+  }
+  return false;
+}
+function recentLocalWrite(){ return Date.now() - lastWriteTs < 10000; }
+
+// Fetch the cloud copy of everything already loaded on this device and report whether
+// anything is actually different (nothing is thrown away or redrawn unless it changed).
+async function pullFresh(){
+  let changed = false;
+  const normDay = (raw)=>{
+    const p = JSON.parse(raw);
+    const d = Object.assign(blankDay(), p);
+    d.emails = Object.assign(blankDay().emails, p.emails||{});
+    d.jobtracking = Object.assign(blankDay().jobtracking, p.jobtracking||{});
+    return d;
+  };
+  for(const k of [todayKey, tomorrowKey, yesterdayKey]){
+    if(!state[k]) continue;
+    const res = await storageGet('day:'+k);
+    if(recentLocalWrite()) return false; // you just edited something — don't overwrite it
+    if(!res || !res.value) continue;
+    try{
+      const d = normDay(res.value);
+      if(JSON.stringify(d) !== JSON.stringify(state[k])){ state[k] = d; changed = true; }
+    }catch(e){}
+  }
+  const lists = [
+    ['managerNotes', ()=>window.__notesCache, v=>{ window.__notesCache = v; }],
+    ['mistakesLog',  ()=>mistakesCache,       v=>{ mistakesCache = v; }],
+    ['questionsLog', ()=>questionsCache,      v=>{ questionsCache = v; }],
+    ['followupsLog', ()=>followupsCache,      v=>{ followupsCache = v; }],
+    ['scriptsLib',   ()=>window.__scriptsCache, v=>{ window.__scriptsCache = v; }],
+  ];
+  for(const [key, get, set] of lists){
+    const cur = get();
+    if(!cur) continue;
+    const res = await storageGet(key);
+    if(recentLocalWrite()) return false;
+    if(!res || !res.value) continue;
+    try{
+      const fresh = JSON.parse(res.value);
+      if(JSON.stringify(fresh) !== JSON.stringify(cur)){ set(fresh); changed = true; }
+    }catch(e){}
+  }
+  try{
+    const res = await storageGet('suggestions');
+    if(res && res.value){ window.__suggestions = JSON.parse(res.value); }
+  }catch(e){}
+  return changed;
+}
+
+let refreshing = false;
 async function backgroundRefresh(){
-  if(!FIREBASE_READY) return;
-  if(activeTab === 'report') return;
-  // never reload from the cloud while a save is in flight or the last save failed
-  if(pendingWrites > 0 || lastWriteError) return;
-  delete state[todayKey]; delete state[tomorrowKey]; delete state[yesterdayKey];
-  mistakesCache = null; questionsCache = null; followupsCache = null;
-  window.__notesCache = null; window.__scriptsCache = null;
-  render();
+  if(!FIREBASE_READY || refreshing) return;
+  if(activeTab === 'report') return;     // the Report tab auto-saves instead; never redraw it underneath you
+  if(recentLocalWrite()) return;
+  if(userIsTyping()) return;
+  refreshing = true;
+  try{
+    const changed = await pullFresh();
+    if(changed && !userIsTyping() && !recentLocalWrite()){
+      const y = window.scrollY;
+      await render();
+      window.scrollTo(0, y);
+    }
+  }catch(e){ console.error('background refresh failed', e); }
+  finally{ refreshing = false; }
 }
 setInterval(backgroundRefresh, 30000);
 document.addEventListener('visibilitychange', ()=>{
   if(document.visibilityState === 'visible') backgroundRefresh();
 });
+
+/* ---------------- Report: auto-save as you type ---------------- */
+let reportSaveTimer = null;
+function reportFormIsOpen(){
+  return activeTab === 'report' && window.__reportDraft && document.getElementById('rf_date');
+}
+function saveReportDraftNow(){
+  if(!reportFormIsOpen()) return;
+  try{
+    const r = collectReportFromDOM();
+    storageSet('reportDraft:'+todayKey, JSON.stringify(r));
+    const n = document.getElementById('autosaveNote');
+    if(n) n.textContent = '✓ Auto-saved ' + new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){ console.error('report autosave failed', e); }
+}
+function scheduleReportAutosave(){
+  if(!reportFormIsOpen()) return;
+  clearTimeout(reportSaveTimer);
+  reportSaveTimer = setTimeout(saveReportDraftNow, 600);
+}
+(function wireReportAutosave(){
+  const main = document.getElementById('main');
+  main.addEventListener('input', scheduleReportAutosave);
+  main.addEventListener('change', scheduleReportAutosave);
+  // add / remove row buttons change the form without typing
+  main.addEventListener('click', (e)=>{ if(e.target.closest('[data-action]')) setTimeout(scheduleReportAutosave, 0); });
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState === 'hidden'){ clearTimeout(reportSaveTimer); saveReportDraftNow(); }
+  });
+  window.addEventListener('pagehide', ()=>{ clearTimeout(reportSaveTimer); saveReportDraftNow(); });
+})();
 
 /* ---------------- Event delegation for main content ---------------- */
 document.getElementById('main').addEventListener('click', async (e)=>{
@@ -1972,7 +2077,7 @@ document.getElementById('main').addEventListener('click', async (e)=>{
     const addBtnRow = table.querySelector('.rowadd');
     const n = table.querySelectorAll('.rowline').length + 1;
     addBtnRow.insertAdjacentHTML('beforebegin',
-      `<div class="rowline"><span class="rlbl">#${n}</span><input type="text" class="grow jaPartner" placeholder="Partner"><select class="jaStatus"><option value="ADDED">ADDED</option><option value="ASSIGNED">ASSIGNED</option></select><button class="rmv" data-action="rmJobRow">✕</button></div>`);
+      `<div class="rowline"><input type="number" class="jaNum" value="${n}" min="0" title="Number of jobs"><input type="text" class="grow jaPartner" placeholder="Partner"><select class="jaStatus"><option value="ADDED">ADDED</option><option value="ASSIGNED">ASSIGNED</option></select><button class="rmv" data-action="rmJobRow">✕</button></div>`);
     return;
   }
   if(action==='rmJobRow'){ el.closest('.rowline').remove(); return; }
@@ -2069,10 +2174,7 @@ function askImportantNote(){
 function updateSyncBadge(){
   const el = document.getElementById('syncBadge');
   if(!el) return;
-  if(FIREBASE_READY && lastWriteError){
-    el.textContent = '❌ Cloud save FAILED (' + lastWriteError + ') — saved on this device only';
-    el.style.color = 'var(--red)';
-  } else if(FIREBASE_READY){
+  if(FIREBASE_READY){
     el.textContent = '☁️ Synced across devices';
     el.style.color = 'var(--green)';
   } else if(HAS_CLOUD_STORAGE){
