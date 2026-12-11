@@ -14,6 +14,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <style>
   :root{
     --bg:#0d1117;
@@ -278,9 +279,80 @@
   @media (max-width:420px){
     .subgrid{grid-template-columns:1fr;}
   }
+
+  /* ---------- Login screen ---------- */
+  #authGate{position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center;
+    padding:max(20px,env(safe-area-inset-top)) 20px max(20px,env(safe-area-inset-bottom)) 20px; overflow-y:auto;
+    background:radial-gradient(900px 500px at 15% -10%, rgba(232,163,61,.16), transparent 60%),
+               radial-gradient(800px 500px at 100% 110%, rgba(56,196,217,.14), transparent 60%), #0a0e13;}
+  #authGate[hidden]{display:none;}
+  .authwrap{width:100%; max-width:380px; animation:authIn .5s ease both;}
+  @keyframes authIn{from{opacity:0; transform:translateY(14px);}to{opacity:1; transform:none;}}
+  .authlogo{display:flex; flex-direction:column; align-items:center; gap:14px; margin-bottom:26px; text-align:center;}
+  .authlogo .mark{width:68px; height:68px; border-radius:20px; font-size:26px; display:flex; align-items:center; justify-content:center;
+    font-weight:800; color:#1b1204; background:linear-gradient(135deg,var(--amber),#c97a1f);
+    box-shadow:0 10px 30px rgba(232,163,61,.28), inset 0 1px 0 rgba(255,255,255,.35);}
+  .authlogo h2{margin:0; font-size:24px; letter-spacing:.2px;}
+  .authlogo p{margin:0; font-size:13px; color:var(--text-dim);}
+  .authcard{background:rgba(20,27,35,.82); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    border:1px solid var(--border); border-radius:20px; padding:22px 20px 18px; box-shadow:0 20px 50px rgba(0,0,0,.45);}
+  .authcard label{display:block; font-size:11px; letter-spacing:.8px; text-transform:uppercase; color:var(--text-dim);
+    font-family:var(--mono); margin:0 0 6px 2px;}
+  .authfield{position:relative; margin-bottom:16px;}
+  .authfield input{width:100%; background:var(--surface2); border:1px solid var(--border); color:var(--text);
+    border-radius:12px; padding:14px 14px; font-size:16px; font-family:var(--sans); outline:none; transition:border-color .15s, box-shadow .15s;}
+  .authfield input:focus{border-color:var(--teal); box-shadow:0 0 0 3px rgba(56,196,217,.16);}
+  .authfield .eye{position:absolute; right:6px; bottom:6px; height:38px; width:42px; border:0; background:transparent;
+    color:var(--text-dim); font-size:17px; cursor:pointer; border-radius:10px;}
+  #authSubmit{width:100%; border:0; border-radius:12px; padding:14px; font-size:15.5px; font-weight:700; cursor:pointer;
+    color:#1b1204; background:linear-gradient(135deg,#f0b24a,#d98a24); box-shadow:0 8px 22px rgba(232,163,61,.28);
+    display:flex; align-items:center; justify-content:center; gap:10px; transition:transform .1s, opacity .15s;}
+  #authSubmit:active{transform:scale(.985);}
+  #authSubmit:disabled{opacity:.7; cursor:default;}
+  .authspin{width:16px; height:16px; border:2.5px solid rgba(27,18,4,.3); border-top-color:#1b1204; border-radius:50%;
+    animation:authspin .7s linear infinite; display:none;}
+  #authSubmit.loading .authspin{display:block;}
+  @keyframes authspin{to{transform:rotate(360deg);}}
+  #authMsg{min-height:20px; font-size:12.5px; line-height:1.4; margin:0 2px 12px; color:var(--red);}
+  #authMsg.ok{color:var(--green);}
+  .authlinks{display:flex; justify-content:center; margin-top:14px;}
+  .authlinks button{background:none; border:0; color:var(--teal); font-size:13px; cursor:pointer; padding:6px 10px;}
+  .authfoot{margin-top:18px; text-align:center; font-size:11.5px; color:var(--text-faint); font-family:var(--mono);}
+  .authboot{display:flex; flex-direction:column; align-items:center; gap:16px;}
+  .authboot .authspin{display:block; width:28px; height:28px; border-color:rgba(232,163,61,.25); border-top-color:var(--amber);}
+  .signoutbtn{margin-left:auto; background:transparent; border:1px solid var(--border); color:var(--text-dim);
+    border-radius:8px; padding:3px 10px; font-size:11px; font-family:var(--mono); cursor:pointer;}
+  .signoutbtn:active{background:var(--surface2);}
 </style>
 </head>
 <body>
+
+<div id="authGate">
+  <div class="authwrap">
+    <div class="authboot" id="authBoot"><div class="authlogo" style="margin:0;"><div class="mark">GC</div></div><div class="authspin"></div></div>
+    <div id="authPanel" hidden>
+      <div class="authlogo">
+        <div class="mark">GC</div>
+        <div><h2>Welcome back</h2><p>Sign in to open your GetCab console</p></div>
+      </div>
+      <div class="authcard">
+        <div class="authfield">
+          <label for="authEmail">Email</label>
+          <input id="authEmail" type="email" inputmode="email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com">
+        </div>
+        <div class="authfield">
+          <label for="authPass">Password</label>
+          <input id="authPass" type="password" autocomplete="current-password" placeholder="••••••••">
+          <button type="button" class="eye" id="authEye" aria-label="Show password">👁</button>
+        </div>
+        <div id="authMsg" role="alert"></div>
+        <button id="authSubmit" type="button"><span class="authspin"></span><span id="authSubmitTxt">Sign in</span></button>
+        <div class="authlinks"><button type="button" id="authForgot">Forgot password?</button></div>
+      </div>
+      <div class="authfoot">🔒 Private workspace · stays signed in on this device</div>
+    </div>
+  </div>
+</div>
 
 <header>
   <div class="brandrow">
@@ -300,6 +372,7 @@
     <span>Shift: <b>Evening / Night</b></span>
     <span>Status: <b id="statusLine">loading…</b></span>
     <span id="syncBadge">⚪ Checking sync…</span>
+    <button type="button" class="signoutbtn" id="signOutBtn" hidden>Sign out</button>
   </div>
   <nav class="tabs" id="tabs">
     <button data-tab="today" class="active">📋 Today</button>
@@ -366,7 +439,7 @@ let activeTab = 'today';
         service cloud.firestore {
           match /databases/{database}/documents {
             match /consoles/{appKey}/entries/{entry} {
-              allow read, write: if appKey == "PASTE_YOUR_APP_KEY_HERE";
+              allow read, write: if false; // replaced by login rules — see Firebase Rules
             }
           }
         }
@@ -383,10 +456,13 @@ const FIREBASE_CONFIG = {
   messagingSenderId: "952822599874",
   appId: "1:952822599874:web:38e80473aa87f1ef68ab5b"
 };
-const APP_KEY = "qasim-270c437ef23114f13147b58f"; // private — do not share this file/value with anyone else
+// Old shared path (before login existed). Used ONLY once, to copy your old data into your own account.
+const LEGACY_APP_KEY = "qasim-270c437ef23114f13147b58f";
 
 let firestoreDB = null;
 let FIREBASE_READY = false;
+let authUser = null;      // the signed-in user (null = signed out)
+let appStarted = false;   // true once the app has been drawn after login
 if(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId){
   try{
     firebase.initializeApp(FIREBASE_CONFIG);
@@ -398,11 +474,12 @@ if(FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId){
 const HAS_CLOUD_STORAGE = (typeof window.storage !== 'undefined' && window.storage && typeof window.storage.get === 'function');
 
 function firestoreDocRef(key){
-  return firestoreDB.collection('consoles').doc(APP_KEY).collection('entries').doc(encodeURIComponent(key));
+  return firestoreDB.collection('users').doc(authUser.uid).collection('entries').doc(encodeURIComponent(key));
 }
 
 async function storageGet(key){
   if(FIREBASE_READY){
+    if(!authUser) return null;
     try{
       const snap = await firestoreDocRef(key).get();
       return snap.exists ? { key, value: snap.data().value } : null;
@@ -421,6 +498,7 @@ let lastWriteTs = 0; // when this device last wrote anything (used so background
 async function storageSet(key, value){
   lastWriteTs = Date.now();
   if(FIREBASE_READY){
+    if(!authUser) return null;
     try{
       await firestoreDocRef(key).set({ value, updatedAt: Date.now() });
       return { key, value };
@@ -1710,7 +1788,7 @@ async function pullFresh(){
 
 let refreshing = false;
 async function backgroundRefresh(){
-  if(!FIREBASE_READY || refreshing) return;
+  if(!FIREBASE_READY || !authUser || !appStarted || refreshing) return;
   if(activeTab === 'report') return;     // the Report tab auto-saves instead; never redraw it underneath you
   if(recentLocalWrite()) return;
   if(userIsTyping()) return;
@@ -2171,11 +2249,128 @@ function askImportantNote(){
   }
 }
 
+/* ---------------- Login / Init ---------------- */
+function startApp(){
+  if(appStarted) return;
+  appStarted = true;
+  loadSuggestionsOnce();
+  render();
+  updateSyncBadge();
+}
+setInterval(()=>{ if(appStarted) refreshTabBadges(); }, 60000); // keep "due now" badges live
+tickClock();
+
+function authFriendly(e){
+  const c = (e && e.code) || '';
+  if(c==='auth/invalid-email') return 'That email address doesn’t look right.';
+  if(c==='auth/missing-password') return 'Please enter your password.';
+  if(c==='auth/invalid-credential' || c==='auth/wrong-password' || c==='auth/user-not-found' || c==='auth/invalid-login-credentials')
+    return 'Incorrect email or password.';
+  if(c==='auth/too-many-requests') return 'Too many attempts. Please wait a few minutes and try again.';
+  if(c==='auth/user-disabled') return 'This account has been disabled.';
+  if(c==='auth/network-request-failed') return 'No internet connection. Please check and try again.';
+  return 'Something went wrong. Please try again.';
+}
+function authSetMsg(t, ok){ const m=document.getElementById('authMsg'); m.textContent=t||''; m.className = ok?'ok':''; }
+function authBusy(b){
+  const btn=document.getElementById('authSubmit'); btn.disabled=b; btn.classList.toggle('loading',b);
+  document.getElementById('authSubmitTxt').textContent = b ? 'Signing in…' : 'Sign in';
+}
+function showAuthPanel(){
+  document.getElementById('authGate').hidden = false;
+  document.getElementById('authBoot').hidden = true;
+  document.getElementById('authPanel').hidden = false;
+  document.getElementById('signOutBtn').hidden = true;
+}
+function hideAuthGate(){
+  document.getElementById('authGate').hidden = true;
+  document.getElementById('signOutBtn').hidden = false;
+}
+
+async function doSignIn(){
+  const email = document.getElementById('authEmail').value.trim();
+  const pass  = document.getElementById('authPass').value;
+  if(!email || !pass){ authSetMsg('Enter your email and password.'); return; }
+  authSetMsg(''); authBusy(true);
+  try{
+    await firebase.auth().signInWithEmailAndPassword(email, pass);
+    // onAuthStateChanged takes it from here
+  }catch(e){ authSetMsg(authFriendly(e)); authBusy(false); }
+}
+async function doForgot(){
+  const email = document.getElementById('authEmail').value.trim();
+  if(!email){ authSetMsg('Type your email above first, then tap “Forgot password?”.'); return; }
+  try{
+    await firebase.auth().sendPasswordResetEmail(email);
+    authSetMsg('Reset link sent. Check your inbox (and spam).', true);
+  }catch(e){ authSetMsg(authFriendly(e)); }
+}
+
+// One-time copy of the old shared data into this user's private space.
+async function migrateLegacyIfNeeded(){
+  const uref = firestoreDB.collection('users').doc(authUser.uid);
+  try{
+    const meta = await uref.get();
+    if(meta.exists && meta.data().migrated) return;
+    const mine = await uref.collection('entries').limit(1).get();
+    if(mine.empty){
+      let snap;
+      try{ snap = await firestoreDB.collection('consoles').doc(LEGACY_APP_KEY).collection('entries').get(); }
+      catch(e){
+        if(e && e.code==='permission-denied'){ await uref.set({migrated:true, migratedAt:Date.now(), note:'legacy locked'}, {merge:true}); }
+        return;
+      }
+      const docs = snap.docs; 
+      for(let i=0;i<docs.length;i+=400){
+        const batch = firestoreDB.batch();
+        docs.slice(i,i+400).forEach(d=> batch.set(uref.collection('entries').doc(d.id), d.data()));
+        await batch.commit();
+      }
+    }
+    await uref.set({migrated:true, migratedAt:Date.now()}, {merge:true});
+  }catch(e){ console.error('migration skipped', e); }
+}
+
+if(FIREBASE_READY){
+  const auth = firebase.auth();
+  auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});   // stay signed in until you sign out
+  document.getElementById('authSubmit').addEventListener('click', doSignIn);
+  document.getElementById('authForgot').addEventListener('click', doForgot);
+  document.getElementById('authPass').addEventListener('keydown', e=>{ if(e.key==='Enter') doSignIn(); });
+  document.getElementById('authEmail').addEventListener('keydown', e=>{ if(e.key==='Enter') document.getElementById('authPass').focus(); });
+  document.getElementById('authEye').addEventListener('click', ()=>{
+    const i=document.getElementById('authPass'); const show = i.type==='password';
+    i.type = show ? 'text' : 'password';
+    document.getElementById('authEye').textContent = show ? '🙈' : '👁';
+  });
+  document.getElementById('signOutBtn').addEventListener('click', async ()=>{
+    if(!confirm('Sign out of GetCab on this device?')) return;
+    try{ await auth.signOut(); }catch(e){}
+    location.reload();
+  });
+  auth.onAuthStateChanged(async (user)=>{
+    if(user){
+      authUser = user;
+      await migrateLegacyIfNeeded();
+      hideAuthGate();
+      startApp();
+    } else {
+      authUser = null;
+      authBusy(false);
+      showAuthPanel();
+    }
+  });
+} else {
+  // Firebase not configured: behave exactly like before (this device only)
+  document.getElementById('authGate').hidden = true;
+  startApp();
+}
+
 function updateSyncBadge(){
   const el = document.getElementById('syncBadge');
   if(!el) return;
-  if(FIREBASE_READY){
-    el.textContent = '☁️ Synced across devices';
+  if(FIREBASE_READY && authUser){
+    el.textContent = '☁️ Synced · ' + (authUser.email||'signed in');
     el.style.color = 'var(--green)';
   } else if(HAS_CLOUD_STORAGE){
     el.textContent = '☁️ Synced via Claude.ai';
@@ -2185,13 +2380,6 @@ function updateSyncBadge(){
     el.style.color = 'var(--amber)';
   }
 }
-
-/* ---------------- Init ---------------- */
-loadSuggestionsOnce();
-tickClock();
-render();
-updateSyncBadge();
-setInterval(refreshTabBadges, 60000); // keep "due now" badges live even without navigation
 
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
