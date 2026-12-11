@@ -1,4 +1,4 @@
-const CACHE_NAME = 'getcab-console-v7';
+const CACHE_NAME = 'getcab-console-v8';
 const FILES_TO_CACHE = [
   './',
   './index.html',
